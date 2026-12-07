@@ -27,6 +27,10 @@ _HEADER_SIZE = 21  # upper bound, the BL-NET answers with fewer bytes
 _LATEST_SIZE = 57  # frame id, 55 byte dataset, checksum
 _WAIT_SIZE = 3  # 0xBA, seconds to wait, checksum
 _TEMP_NO_SENSOR = 0x2FFF  # temperature with all value bits set (409.5 °C): no sensor
+# A negative value comes as a 16 bit two's complement: the sign extends over the type
+# bits 12-14, so they read 0x7000 (room temperature) and the type is lost. Recorded from
+# the real BL-NET on 07.12.2026: outdoor sensor at -0.9 °C = 0xFFF7.
+_NEGATIVE = 0xF000
 _DATASET = struct.Struct("<16HH4sBLHHLHH")
 _IDLE = 1.0  # an answer shorter than requested ends after this pause
 # Seconds to wait when the BL-NET has no new dataset yet; it answers GET_LATEST with
@@ -55,6 +59,11 @@ def _checksum_ok(data: bytes) -> bool:
 
 
 def _input(channel: int, raw: int) -> DirectInput:
+    if raw & _NEGATIVE == _NEGATIVE:
+        # Only a temperature sensor goes below zero (a room sensor below 0 °C reads the
+        # same and is reported as a temperature too).
+        value = round(_signed(raw, 0xFFFF, 0x8000) * 0.1, 1)
+        return DirectInput(id=channel, kind=InputKind.TEMPERATURE, value=value, unit="°C", raw=raw)
     kind = _KINDS.get(raw & 0x7000, InputKind.UNKNOWN)
     value: float | None = None
     unit: str | None = None

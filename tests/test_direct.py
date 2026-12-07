@@ -107,12 +107,53 @@ def test_parse_recorded_dataset():
     assert data.heat_meters[2].energy == pytest.approx(47182.8)
 
 
-def test_negative_temperature():
-    raw = 0xFFFF & -50  # -5.0 °C: sign bit set, two's complement in the low 12 bits
-    word = (raw & 0x0FFF) | 0x2000 | 0x8000
+def _dataset_with_input1(word: int) -> bytes:
     dataset = bytearray(LATEST[1:56])
     dataset[0:2] = struct.pack("<H", word)
-    assert parse_dataset(bytes(dataset)).inputs[1].value == -5.0
+    return bytes(dataset)
+
+
+@pytest.mark.parametrize(
+    ("word", "value"),
+    [
+        (0xFFF7, -0.9),  # recorded from the real BL-NET on 07.12.2026 (outdoor sensor)
+        (0xFFFF, -0.1),
+        (0xFFE2, -3.0),
+        (0xFE0C, -50.0),
+    ],
+)
+def test_negative_temperature(word, value):
+    # the sign extends over the type bits, which then read 0x7000 (room temperature)
+    item = parse_dataset(_dataset_with_input1(word)).inputs[1]
+    assert item.kind is InputKind.TEMPERATURE
+    assert item.value == value
+    assert item.unit == "°C"
+    assert item.raw == word
+
+
+def test_negative_temperature_with_type_bits():
+    # sign bit with the temperature type kept in bits 12-14 still decodes
+    word = ((0xFFFF & -50) & 0x0FFF) | 0x2000 | 0x8000
+    item = parse_dataset(_dataset_with_input1(word)).inputs[1]
+    assert item.kind is InputKind.TEMPERATURE
+    assert item.value == -5.0
+
+
+def test_zero_and_positive_temperature():
+    assert parse_dataset(_dataset_with_input1(0x2000)).inputs[1].value == 0.0
+    assert parse_dataset(_dataset_with_input1(0x2001)).inputs[1].value == 0.1
+
+
+def test_room_temperature_positive_keeps_kind():
+    item = parse_dataset(_dataset_with_input1(0x70D2)).inputs[1]  # 21.0 °C
+    assert item.kind is InputKind.ROOM_TEMPERATURE
+    assert item.value == 21.0
+
+
+def test_digital_on_is_not_negative():
+    item = parse_dataset(_dataset_with_input1(0x9000)).inputs[1]
+    assert item.kind is InputKind.DIGITAL
+    assert item.is_on is True
 
 
 def test_temperature_without_sensor():
